@@ -10,7 +10,9 @@ Taking damage in game makes your Lovense toy vibrate. Each hit adds intensity, u
 
 **One-click install**
 
-Download `AbioticLovense.exe` from the [Releases](../../releases) page and run it. It finds Abiotic Factor through Steam, installs UE4SS and the mod, then starts the Lovense bridge. Keep its window open while you play. Run it again any time you want to play; it skips anything already installed.
+Download `AbioticLovense.exe` from the [Releases](../../releases) page and run it. It finds Abiotic Factor through Steam and installs UE4SS and the mod. The window then shows a checklist of what's working (game, UE4SS, mod, damage hook in game, Lovense toy), an intensity slider, a live vibration meter and a **Test vibration** button. Keep it open while you play. Run it again any time you want to play; it skips anything already installed.
+
+No toy yet? Run `python bridge/fake_lovense.py`, then start the app with `AbioticLovense.exe http://127.0.0.1:20999/command`. The fake toy prints every command it receives.
 
 Windows may show a SmartScreen warning because the exe isn't signed. Click **More info → Run anyway**.
 
@@ -32,5 +34,5 @@ If the console prints `hook failed`, a game update renamed the function. Find th
 
 ```
 pip install pyinstaller
-pyinstaller --onefile --name AbioticLovense --paths bridge --add-data "mods;mods" bridge/installer.py
+pyinstaller --onefile --windowed --name AbioticLovense --paths bridge --add-data "mods;mods" bridge/app.py
 ```

@@ -4,7 +4,7 @@ Each hit adds STEP intensity (0-20); intensity fades by DECAY_PER_SEC.
 Usage: python lovense_bridge.py http://<ip>:<port>/command   (IP/port from Lovense Remote > Game Mode)
        python lovense_bridge.py --selftest
 """
-import json, os, sys, time, urllib.request
+import json, os, sys, threading, urllib.request
 
 SIGNAL = os.path.join(os.environ.get("TEMP", "."), "af_lovense.txt")
 STEP, DECAY_PER_SEC, MAX, TICK = 5, 2.0, 20, 0.1
@@ -22,8 +22,7 @@ def read_hits():
         return None
 
 
-HINT = "Open Lovense Remote and turn on Game Mode; the bridge keeps retrying."
-_failing = False
+HINT = "Open Lovense Remote and turn on Game Mode."
 
 
 def post(url, payload):
@@ -34,49 +33,58 @@ def post(url, payload):
         return json.load(r)
 
 
-def send(url, level):
-    """Returns True if Lovense Remote accepted the command. Reports failures once, not every tick."""
-    global _failing
+def send(url, level, sec=0):
+    """Returns True if Lovense Remote accepted the command."""
     try:
-        post(url, {"command": "Function", "action": f"Vibrate:{level}", "timeSec": 0, "apiVer": 1})
-    except (OSError, ValueError) as e:
-        if not _failing:
-            print(f"Can't reach Lovense Remote ({e}). {HINT}")
-        _failing = True
+        post(url, {"command": "Function", "action": f"Vibrate:{level}", "timeSec": sec, "apiVer": 1})
+        return True
+    except (OSError, ValueError):
         return False
-    if _failing:
-        print("Lovense Remote reconnected.")
-    _failing = False
-    return True
 
 
 def check(url):
-    global _failing
+    """Returns (toy_connected, message)."""
     try:
         toys = post(url, {"command": "GetToys"}).get("data", {}).get("toys")
-    except (OSError, ValueError) as e:
-        print(f"Can't reach Lovense Remote ({e}). {HINT}")
-        _failing = True
-        return
-    print("Lovense toy connected." if toys not in (None, "{}") else "Lovense Remote found, but no toy is connected.")
+    except (OSError, ValueError):
+        return False, f"Can't reach Lovense Remote. {HINT}"
+    if toys in (None, "{}"):
+        return False, "Lovense Remote found, but no toy is connected."
+    return True, "Lovense toy connected."
+
+
+def run(url, state, stop, log=print):
+    """Bridge loop. Reads state["scale"] (0-2); writes state["level"] (0-20) and state["hits"]."""
+    last_hits = read_hits() or 0  # ignore hits from before the bridge started
+    level, sent, failing = 0.0, None, False
+    state.setdefault("hits", 0)
+    while not stop.is_set():
+        hits = read_hits()
+        new = 0
+        if hits is not None:
+            new = max(0, hits - last_hits)  # counter resets to 0 when the game restarts
+            last_hits = hits
+        state["hits"] += new
+        level = next_level(level, new, TICK)
+        out = min(MAX, round(level * state.get("scale", 1.0)))  # the toy tops out at MAX
+        state["level"] = out
+        if out != sent:
+            ok = send(url, out)
+            if ok:
+                sent = out  # on failure, retry next tick
+            if ok == failing:  # log only when reachability changes
+                log("Lovense Remote reconnected." if ok else f"Can't reach Lovense Remote. {HINT}")
+                failing = not ok
+        stop.wait(TICK)
+    send(url, 0)
 
 
 def main(url):
-    last_hits = read_hits() or 0  # ignore hits from before the bridge started
-    level, sent = 0.0, None
     print(f"Watching {SIGNAL}, sending to {url}. Ctrl+C to stop.")
-    check(url)
+    print(check(url)[1])
+    stop = threading.Event()
     try:
-        while True:
-            hits = read_hits()
-            new = 0
-            if hits is not None:
-                new = max(0, hits - last_hits)  # counter resets to 0 when the game restarts
-                last_hits = hits
-            level = next_level(level, new, TICK)
-            if round(level) != sent and send(url, round(level)):  # retry next tick if it failed
-                sent = round(level)
-            time.sleep(TICK)
+        run(url, {}, stop)
     except KeyboardInterrupt:
         send(url, 0)
 
